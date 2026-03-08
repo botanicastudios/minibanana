@@ -27,7 +27,7 @@ minibanana --prompt @prompt.md --in image1.jpg --in image2.jpg --model "bytedanc
 
 - `--prompt <prompt>`: Required. Prompt text, or `@path/to/file.md`.
 - `--model <model>`: Required. OpenRouter model name.
-- `--out <file>`: Required. Output path for the first returned image.
+- `--out <file>`: Required. Output path for generated images. If the API returns multiple images, extra files are written as `name2.ext`, `name3.ext`, and so on.
 - `--in <image>`: Optional. Repeat to attach one or more input images.
 - `--api-key <key>`: Optional. Falls back to `OPENROUTER_API_KEY`.
 - `--quality <number>`: Optional. JPEG quality from 1 to 100. Defaults to `70`.
@@ -36,7 +36,7 @@ minibanana --prompt @prompt.md --in image1.jpg --in image2.jpg --model "bytedanc
 ## Notes
 
 - Input images are sent to OpenRouter as data URLs.
-- The CLI writes the first returned image to `--out`.
+- The CLI writes returned images to `--out`, then appends `2`, `3`, and so on before the extension if multiple images are returned.
 - The CLI converts the returned image to match the `--out` extension.
 - Supported output formats are `.jpg`, `.jpeg`, `.png`, `.webp`, `.avif`, `.gif`, `.tif`, and `.tiff`.
 - Aspect ratio validation is intentionally minimal: it only checks `x:y` syntax like `16:9`.
