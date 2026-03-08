@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { OpenRouter } from "@openrouter/sdk";
-import type { AssistantMessageImages, ChatGenerationParams } from "@openrouter/sdk/models";
+import type { ChatGenerationParams } from "@openrouter/sdk/models";
 import { Command, InvalidArgumentError } from "commander";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -77,17 +77,17 @@ function parseAspectRatio(value: string): string {
     );
   }
 
-  const widthValue = match[1];
-  const heightValue = match[2];
+  const widthText = match[1];
+  const heightText = match[2];
 
-  if (!widthValue || !heightValue) {
+  if (!widthText || !heightText) {
     throw new InvalidArgumentError(
       "--aspect-ratio must look like WIDTH:HEIGHT, for example 16:9.",
     );
   }
 
-  const width = Number.parseInt(widthValue, 10);
-  const height = Number.parseInt(heightValue, 10);
+  const width = Number.parseInt(widthText, 10);
+  const height = Number.parseInt(heightText, 10);
 
   if (width <= 0 || height <= 0) {
     throw new InvalidArgumentError(
@@ -249,14 +249,17 @@ function createChatGenerationParams(
   return chatGenerationParams;
 }
 
-function getFirstImageUrl(images: AssistantMessageImages[] | undefined): string {
-  const firstImageUrl = images?.[0]?.imageUrl?.url;
-
-  if (!firstImageUrl) {
-    throw new Error("OpenRouter returned an image without a usable URL.");
+function getOutputPathForImage(outputPath: string, index: number): string {
+  if (index === 0) {
+    return outputPath;
   }
 
-  return firstImageUrl;
+  const parsedPath = path.parse(outputPath);
+
+  return path.join(
+    parsedPath.dir,
+    `${parsedPath.name}${index + 1}${parsedPath.ext}`,
+  );
 }
 
 async function run(options: CliOptions): Promise<void> {
@@ -282,23 +285,33 @@ async function run(options: CliOptions): Promise<void> {
     throw new Error("OpenRouter did not return any images.");
   }
 
-  if (generatedImages.length > 1) {
-    console.error(
-      `Received ${generatedImages.length} images. Saving the first one to ${options.out}.`,
-    );
-  }
+  await mkdir(path.dirname(options.out), { recursive: true });
 
-  const imageBuffer = await imageUrlToBuffer(getFirstImageUrl(generatedImages));
-  const convertedImageBuffer = await convertImageForOutput(
-    imageBuffer,
-    options.out,
-    options.quality,
+  const outputPaths = await Promise.all(
+    generatedImages.map(async (image, index) => {
+      const imageUrl = image.imageUrl?.url;
+
+      if (!imageUrl) {
+        throw new Error("OpenRouter returned an image without a usable URL.");
+      }
+
+      const outputPath = getOutputPathForImage(options.out, index);
+      const imageBuffer = await imageUrlToBuffer(imageUrl);
+      const convertedImageBuffer = await convertImageForOutput(
+        imageBuffer,
+        outputPath,
+        options.quality,
+      );
+
+      await writeFile(outputPath, convertedImageBuffer);
+
+      return outputPath;
+    }),
   );
 
-  await mkdir(path.dirname(options.out), { recursive: true });
-  await writeFile(options.out, convertedImageBuffer);
-
-  console.log(options.out);
+  outputPaths.forEach((outputPath) => {
+    console.log(outputPath);
+  });
 }
 
 const program = new Command();
