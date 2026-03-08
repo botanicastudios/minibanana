@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
-import { OpenRouter, type AssistantMessageImages, type ChatGenerationParams } from "@openrouter/sdk";
+import { OpenRouter } from "@openrouter/sdk";
+import type { AssistantMessageImages, ChatGenerationParams } from "@openrouter/sdk/models";
 import { Command, InvalidArgumentError } from "commander";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -49,6 +50,10 @@ type CliOptions = {
   aspectRatio?: string;
 };
 
+type NonStreamingChatGenerationParams = ChatGenerationParams & {
+  stream?: false;
+};
+
 function collect(value: string, previous: string[]): string[] {
   return previous.concat(value);
 }
@@ -72,8 +77,17 @@ function parseAspectRatio(value: string): string {
     );
   }
 
-  const width = Number.parseInt(match[1], 10);
-  const height = Number.parseInt(match[2], 10);
+  const widthValue = match[1];
+  const heightValue = match[2];
+
+  if (!widthValue || !heightValue) {
+    throw new InvalidArgumentError(
+      "--aspect-ratio must look like WIDTH:HEIGHT, for example 16:9.",
+    );
+  }
+
+  const width = Number.parseInt(widthValue, 10);
+  const height = Number.parseInt(heightValue, 10);
 
   if (width <= 0 || height <= 0) {
     throw new InvalidArgumentError(
@@ -127,6 +141,10 @@ function decodeDataUrl(dataUrl: string): Buffer {
   }
 
   const [, , isBase64, payload] = match;
+
+  if (!payload) {
+    throw new Error("Received an invalid data URL from OpenRouter.");
+  }
 
   if (isBase64) {
     return Buffer.from(payload, "base64");
@@ -203,8 +221,8 @@ function createChatGenerationParams(
   options: CliOptions,
   prompt: string,
   inputImages: InputImageMessage[],
-): ChatGenerationParams {
-  const chatGenerationParams: ChatGenerationParams = {
+): NonStreamingChatGenerationParams {
+  const chatGenerationParams: NonStreamingChatGenerationParams = {
     model: options.model,
     messages: [
       {
@@ -219,6 +237,7 @@ function createChatGenerationParams(
       },
     ],
     modalities: ["image"],
+    stream: false,
   };
 
   if (options.aspectRatio) {

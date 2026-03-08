@@ -13,7 +13,7 @@
   ],
   "scripts": {
     "clean": "rm -rf dist",
-    "build": "npm run clean && tsc -p tsconfig.json",
+    "build": "npm run clean && tsc -p tsconfig.json && chmod +x dist/minibanana.js",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "check": "npm run typecheck",
     "prepack": "npm run build"
