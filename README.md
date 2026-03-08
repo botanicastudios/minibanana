@@ -8,7 +8,7 @@ Tiny CLI for generating images with OpenRouter.
 npm install -g minibanana
 ```
 
-Or run it with npx after publishing:
+Or run it with npx:
 
 ```bash
 npx minibanana --prompt "A friendly whale" --model "bytedance-seed/seedream-4.5" --out myimage.png
