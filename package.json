@@ -1,0 +1,41 @@
+{
+  "name": "minibanana",
+  "version": "0.1.0",
+  "description": "A tiny CLI for generating images with OpenRouter",
+  "type": "module",
+  "bin": {
+    "minibanana": "./dist/minibanana.js"
+  },
+  "main": "./dist/minibanana.js",
+  "types": "./dist/minibanana.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "clean": "rm -rf dist",
+    "build": "npm run clean && tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "check": "npm run typecheck",
+    "prepack": "npm run build"
+  },
+  "keywords": [
+    "cli",
+    "image-generation",
+    "openrouter",
+    "commander"
+  ],
+  "author": "Toby",
+  "license": "ISC",
+  "engines": {
+    "node": ">=20.3.0"
+  },
+  "dependencies": {
+    "@openrouter/sdk": "^0.9.11",
+    "commander": "^14.0.3",
+    "sharp": "^0.34.5"
+  },
+  "devDependencies": {
+    "@types/node": "^25.3.5",
+    "typescript": "^5.9.3"
+  }
+}
