@@ -40,6 +40,12 @@ type InputImageMessage = {
   };
 };
 
+const IMAGES_API_URL = "https://openrouter.ai/api/v1/images";
+
+const API_MODES = ["images", "chat"] as const;
+
+type ApiMode = (typeof API_MODES)[number];
+
 type CliOptions = {
   prompt: string;
   model: string;
@@ -48,6 +54,32 @@ type CliOptions = {
   apiKey?: string;
   quality: number;
   aspectRatio?: string;
+  resolution?: string;
+  api: ApiMode;
+};
+
+type ImagesApiRequest = {
+  model: string;
+  prompt: string;
+  response_format: "b64_json";
+  aspect_ratio?: string;
+  resolution?: string;
+  input_references?: Array<{
+    type: "image_url";
+    image_url: {
+      url: string;
+    };
+  }>;
+};
+
+type ImagesApiResponse = {
+  data?: Array<{
+    url?: string;
+    b64_json?: string;
+  }>;
+  error?: {
+    message?: string;
+  };
 };
 
 type NonStreamingChatGenerationParams = ChatGenerationParams & {
@@ -96,6 +128,29 @@ function parseAspectRatio(value: string): string {
   }
 
   return `${width}:${height}`;
+}
+
+function parseResolution(value: string): string {
+  const normalized = value.trim().toUpperCase();
+
+  if (!/^\d+(\.\d+)?K?$/.test(normalized)) {
+    throw new InvalidArgumentError(
+      "--resolution must look like 1K, 2K, or 4K.",
+    );
+  }
+
+  return normalized;
+}
+
+function parseApiMode(value: string): ApiMode {
+  const normalized = value.trim().toLowerCase();
+  const apiMode = API_MODES.find((mode) => mode === normalized);
+
+  if (!apiMode) {
+    throw new InvalidArgumentError("--api must be images or chat.");
+  }
+
+  return apiMode;
 }
 
 function resolveImageMimeType(filePath: string): string {
@@ -249,6 +304,115 @@ function createChatGenerationParams(
   return chatGenerationParams;
 }
 
+function createImagesApiRequest(
+  options: CliOptions,
+  prompt: string,
+  inputImages: InputImageMessage[],
+): ImagesApiRequest {
+  const request: ImagesApiRequest = {
+    model: options.model,
+    prompt,
+    response_format: "b64_json",
+  };
+
+  if (options.aspectRatio) {
+    request.aspect_ratio = options.aspectRatio;
+  }
+
+  if (options.resolution) {
+    request.resolution = options.resolution;
+  }
+
+  if (inputImages.length > 0) {
+    request.input_references = inputImages.map((inputImage) => ({
+      type: "image_url",
+      image_url: {
+        url: inputImage.imageUrl.url,
+      },
+    }));
+  }
+
+  return request;
+}
+
+async function readImagesApiResponse(response: Response): Promise<ImagesApiResponse> {
+  const responseText = await response.text();
+
+  try {
+    return JSON.parse(responseText) as ImagesApiResponse;
+  } catch {
+    return {
+      error: {
+        message: responseText.trim().slice(0, 500),
+      },
+    };
+  }
+}
+
+async function generateWithImagesApi(
+  options: CliOptions,
+  prompt: string,
+  inputImages: InputImageMessage[],
+  apiKey: string,
+): Promise<Buffer[]> {
+  const response = await fetch(IMAGES_API_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(createImagesApiRequest(options, prompt, inputImages)),
+  });
+
+  const result = await readImagesApiResponse(response);
+
+  if (!response.ok) {
+    const detail = result.error?.message || response.statusText;
+
+    throw new Error(`OpenRouter request failed (${response.status}): ${detail}`);
+  }
+
+  return Promise.all(
+    (result.data ?? []).map(async (image) => {
+      if (image.b64_json) {
+        return Buffer.from(image.b64_json, "base64");
+      }
+
+      if (image.url) {
+        return imageUrlToBuffer(image.url);
+      }
+
+      throw new Error("OpenRouter returned an image without any image data.");
+    }),
+  );
+}
+
+async function generateWithChatApi(
+  options: CliOptions,
+  prompt: string,
+  inputImages: InputImageMessage[],
+  apiKey: string,
+): Promise<Buffer[]> {
+  const openrouter = new OpenRouter({ apiKey });
+  const result = await openrouter.chat.send({
+    chatGenerationParams: createChatGenerationParams(options, prompt, inputImages),
+  });
+
+  const generatedImages = result.choices[0]?.message?.images ?? [];
+
+  return Promise.all(
+    generatedImages.map(async (image) => {
+      const imageUrl = image.imageUrl?.url;
+
+      if (!imageUrl) {
+        throw new Error("OpenRouter returned an image without a usable URL.");
+      }
+
+      return imageUrlToBuffer(imageUrl);
+    }),
+  );
+}
+
 function getOutputPathForImage(outputPath: string, index: number): string {
   if (index === 0) {
     return outputPath;
@@ -271,32 +435,29 @@ async function run(options: CliOptions): Promise<void> {
     );
   }
 
+  if (options.api === "chat" && options.resolution) {
+    throw new Error(
+      "--resolution is only supported with the images API. Remove --api chat to use it.",
+    );
+  }
+
   const prompt = await loadPrompt(options.prompt);
   const inputImages = await buildInputImages(options.in);
 
-  const openrouter = new OpenRouter({ apiKey });
-  const result = await openrouter.chat.send({
-    chatGenerationParams: createChatGenerationParams(options, prompt, inputImages),
-  });
+  const imageBuffers =
+    options.api === "chat"
+      ? await generateWithChatApi(options, prompt, inputImages, apiKey)
+      : await generateWithImagesApi(options, prompt, inputImages, apiKey);
 
-  const generatedImages = result.choices[0]?.message?.images ?? [];
-
-  if (generatedImages.length === 0) {
+  if (imageBuffers.length === 0) {
     throw new Error("OpenRouter did not return any images.");
   }
 
   await mkdir(path.dirname(options.out), { recursive: true });
 
   const outputPaths = await Promise.all(
-    generatedImages.map(async (image, index) => {
-      const imageUrl = image.imageUrl?.url;
-
-      if (!imageUrl) {
-        throw new Error("OpenRouter returned an image without a usable URL.");
-      }
-
+    imageBuffers.map(async (imageBuffer, index) => {
       const outputPath = getOutputPathForImage(options.out, index);
-      const imageBuffer = await imageUrlToBuffer(imageUrl);
       const convertedImageBuffer = await convertImageForOutput(
         imageBuffer,
         outputPath,
@@ -343,15 +504,26 @@ program
     "Aspect ratio to pass through to the model, for example 16:9.",
     parseAspectRatio,
   )
+  .option(
+    "--resolution <size>",
+    "Output resolution to pass through to the model, for example 1K, 2K, or 4K.",
+    parseResolution,
+  )
+  .option(
+    "--api <mode>",
+    "OpenRouter API to call: images (default) or chat for the older chat completions route.",
+    parseApiMode,
+    "images",
+  )
   .showHelpAfterError()
   .addHelpText(
     "after",
     `
 Examples:
-  $ minibanana --prompt "A friendly whale" --model "bytedance-seed/seedream-4.5" --out myimage.png
-  $ minibanana --prompt @prompt.md --model "bytedance-seed/seedream-4.5" --out myimage.jpg --quality 80
-  $ minibanana --prompt @prompt.md --model "bytedance-seed/seedream-4.5" --aspect-ratio 16:9 --out myimage.jpg
-  $ minibanana --prompt @prompt.md --in image1.jpg --in image2.jpg --model "bytedance-seed/seedream-4.5" --out myimage.jpg
+  $ minibanana --prompt "A friendly whale" --model "google/gemini-nano-banana-3" --out myimage.png
+  $ minibanana --prompt @prompt.md --model "google/gemini-nano-banana-3" --out myimage.jpg --quality 80
+  $ minibanana --prompt @prompt.md --model "google/gemini-nano-banana-3" --aspect-ratio 16:9 --resolution 2K --out myimage.jpg
+  $ minibanana --prompt @prompt.md --in image1.jpg --in image2.jpg --model "google/gemini-nano-banana-3" --out myimage.jpg
 `,
   )
   .action(async (rawOptions) => {
